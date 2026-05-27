@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebGPU SPH 流体模拟</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+            overflow: hidden;
+        }
+
+        #container {
+            display: flex;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #canvas-container {
+            flex: 1;
+            position: relative;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        #gui-panel {
+            width: 300px;
+            background: #16213e;
+            padding: 20px;
+            overflow-y: auto;
+            border-left: 2px solid #0f3460;
+        }
+
+        .gui-title {
+            font-size: 1.5em;
+            font-weight: bold;
+            margin-bottom: 20px;
+            color: #e94560;
+            text-align: center;
+        }
+
+        .gui-section {
+            margin-bottom: 25px;
+            padding: 15px;
+            background: #0f3460;
+            border-radius: 8px;
+        }
+
+        .section-title {
+            font-size: 1.1em;
+            font-weight: 600;
+            margin-bottom: 15px;
+            color: #00d4ff;
+        }
+
+        .control-group {
+            margin-bottom: 15px;
+        }
+
+        .control-label {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 8px;
+            font-size: 0.9em;
+        }
+
+        .control-value {
+            color: #00d4ff;
+            font-weight: 600;
+        }
+
+        input[type="range"] {
+            width: 100%;
+            height: 6px;
+            -webkit-appearance: none;
+            background: #1a1a2e;
+            border-radius: 3px;
+            outline: none;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 16px;
+            height: 16px;
+            background: #e94560;
+            border-radius: 50%;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+
+        input[type="range"]::-webkit-slider-thumb:hover {
+            background: #00d4ff;
+        }
+
+        .btn {
+            width: 100%;
+            padding: 12px;
+            margin-top: 10px;
+            border: none;
+            border-radius: 6px;
+            font-size: 1em;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, #e94560, #ff6b6b);
+            color: white;
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(233, 69, 96, 0.4);
+        }
+
+        .btn-secondary {
+            background: linear-gradient(135deg, #00d4ff, #0099cc);
+            color: white;
+        }
+
+        .btn-secondary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(0, 212, 255, 0.4);
+        }
+
+        .stats {
+            font-size: 0.85em;
+            color: #aaa;
+        }
+
+        .stat-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 5px;
+        }
+
+        .stat-value {
+            color: #00d4ff;
+        }
+
+        #error-message {
+            display: none;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            padding: 30px;
+            background: #e94560;
+            border-radius: 10px;
+            text-align: center;
+            max-width: 400px;
+        }
+
+        #error-message h2 {
+            margin-bottom: 15px;
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <div id="canvas-container">
+            <canvas id="webgpu-canvas"></canvas>
+            <div id="error-message">
+                <h2>WebGPU 不支持</h2>
+                <p>你的浏览器不支持 WebGPU。请使用 Chrome 113+ 或 Edge 113+ 浏览器。</p>
+            </div>
+        </div>
+        <div id="gui-panel">
+            <div class="gui-title">🌊 SPH 流体模拟</div>
+            
+            <div class="gui-section">
+                <div class="section-title">物理参数</div>
+                
+                <div class="control-group">
+                    <div class="control-label">
+                        <span>重力</span>
+                        <span class="control-value" id="gravity-value">-980</span>
+                    </div>
+                    <input type="range" id="gravity" min="-2000" max="0" value="-980" step="10">
+                </div>
+                
+                <div class="control-group">
+                    <div class="control-label">
+                        <span>粘度系数</span>
+                        <span class="control-value" id="viscosity-value">3.0</span>
+                    </div>
+                    <input type="range" id="viscosity" min="0" max="10" value="3" step="0.1">
+                </div>
+                
+                <div class="control-group">
+                    <div class="control-label">
+                        <span>静止密度</span>
+                        <span class="control-value" id="rest-density-value">1000</span>
+                    </div>
+                    <input type="range" id="rest-density" min="500" max="2000" value="1000" step="50">
+                </div>
+                
+                <div class="control-group">
+                    <div class="control-label">
+                        <span>压力系数</span>
+                        <span class="control-value" id="pressure-coeff-value">200</span>
+                    </div>
+                    <input type="range" id="pressure-coeff" min="50" max="500" value="200" step="10">
+                </div>
+            </div>
+            
+            <div class="gui-section">
+                <div class="section-title">模拟控制</div>
+                
+                <div class="control-group">
+                    <div class="control-label">
+                        <span>粒子半径</span>
+                        <span class="control-value" id="particle-radius-value">3.0</span>
+                    </div>
+                    <input type="range" id="particle-radius" min="1" max="8" value="3" step="0.5">
+                </div>
+                
+                <div class="control-group">
+                    <div class="control-label">
+                        <span>平滑核半径</span>
+                        <span class="control-value" id="smoothing-radius-value">20</span>
+                    </div>
+                    <input type="range" id="smoothing-radius" min="10" max="40" value="20" step="1">
+                </div>
+                
+                <button class="btn btn-primary" id="reset-btn">重置模拟</button>
+                <button class="btn btn-secondary" id="pause-btn">暂停</button>
+            </div>
+            
+            <div class="gui-section">
+                <div class="section-title">统计信息</div>
+                <div class="stats">
+                    <div class="stat-row">
+                        <span>粒子数量</span>
+                        <span class="stat-value" id="particle-count">0</span>
+                    </div>
+                    <div class="stat-row">
+                        <span>FPS</span>
+                        <span class="stat-value" id="fps">0</span>
+                    </div>
+                    <div class="stat-row">
+                        <span>网格尺寸</span>
+                        <span class="stat-value" id="grid-size">0x0</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module" src="src/main.js"></script>
+</body>
+</html>
